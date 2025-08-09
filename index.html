@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Arbitrage Scanner</title>
+  <script src="https://cdn.jsdelivr.net/npm/ethers/dist/ethers.min.js"></script>
+  <style>
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #ccc; padding: 8px; text-align: left; }
+    th { background-color: #f4f4f4; }
+    .profit { color: green; }
+    .loss { color: red; }
+  </style>
+</head>
+<body>
+  <h1>Arbitrage Scanner</h1>
+  <table id="arbTable">
+    <thead>
+      <tr>
+        <th>Token</th>
+        <th>Buy Price</th>
+        <th>Sell Price</th>
+        <th>Profit %</th>
+        <th>Status</th>
+        <th>Action</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <script>
+    // === CONFIG PLACEHOLDERS ===
+    const provider = new ethers.providers.JsonRpcProvider("YOUR_RPC_URL");
+    const CONTRACT_ABI = [
+	{
+		"inputs": [
+			{
+				"internalType": "address",
+				"name": "buyRouter",
+				"type": "address"
+			},
+			{
+				"internalType": "address",
+				"name": "sellRouter",
+				"type": "address"
+			},
+			{
+				"internalType": "address",
+				"name": "token",
+				"type": "address"
+			},
+			{
+				"internalType": "uint256",
+				"name": "amountIn",
+				"type": "uint256"
+			},
+			{
+				"internalType": "bool",
+				"name": "",
+				"type": "bool"
+			},
+			{
+				"internalType": "string",
+				"name": "flashLoanProvider",
+				"type": "string"
+			}
+		],
+		"name": "executeArbitrage",
+		"outputs": [],
+		"stateMutability": "nonpayable",
+		"type": "function"
+	},
+	{
+		"inputs": [
+			{
+				"internalType": "address",
+				"name": "asset",
+				"type": "address"
+			},
+			{
+				"internalType": "uint256",
+				"name": "amount",
+				"type": "uint256"
+			},
+			{
+				"internalType": "uint256",
+				"name": "premium",
+				"type": "uint256"
+			},
+			{
+				"internalType": "address",
+				"name": "",
+				"type": "address"
+			},
+			{
+				"internalType": "bytes",
+				"name": "params",
+				"type": "bytes"
+			}
+		],
+		"name": "executeOperation",
+		"outputs": [
+			{
+				"internalType": "bool",
+				"name": "",
+				"type": "bool"
+			}
+		],
+		"stateMutability": "nonpayable",
+		"type": "function"
+	},
+	{
+		"inputs": [
+			{
+				"internalType": "address",
+				"name": "_aavePool",
+				"type": "address"
+			},
+			{
+				"internalType": "address",
+				"name": "_usdc",
+				"type": "address"
+			},
+			{
+				"internalType": "address",
+				"name": "_aaveProvider",
+				"type": "address"
+			}
+		],
+		"stateMutability": "nonpayable",
+		"type": "constructor"
+	},
+	{
+		"inputs": [
+			{
+				"internalType": "address",
+				"name": "newOwner",
+				"type": "address"
+			}
+		],
+		"name": "updateOwner",
+		"outputs": [],
+		"stateMutability": "nonpayable",
+		"type": "function"
+	},
+	{
+		"inputs": [],
+		"name": "withdrawProfits",
+		"outputs": [],
+		"stateMutability": "nonpayable",
+		"type": "function"
+	},
+	{
+		"inputs": [
+			{
+				"internalType": "address",
+				"name": "tokenAddress",
+				"type": "address"
+			}
+		],
+		"name": "withdrawToken",
+		"outputs": [],
+		"stateMutability": "nonpayable",
+		"type": "function"
+	},
+	{
+		"inputs": [],
+		"name": "AAVE_ADDRESS_PROVIDER",
+		"outputs": [
+			{
+				"internalType": "address",
+				"name": "",
+				"type": "address"
+			}
+		],
+		"stateMutability": "view",
+		"type": "function"
+	},
+	{
+		"inputs": [],
+		"name": "AAVE_POOL",
+		"outputs": [
+			{
+				"internalType": "address",
+				"name": "",
+				"type": "address"
+			}
+		],
+		"stateMutability": "view",
+		"type": "function"
+	},
+	{
+		"inputs": [],
+		"name": "getContractBalance",
+		"outputs": [
+			{
+				"internalType": "uint256",
+				"name": "",
+				"type": "uint256"
+			}
+		],
+		"stateMutability": "view",
+		"type": "function"
+	},
+	{
+		"inputs": [],
+		"name": "owner",
+		"outputs": [
+			{
+				"internalType": "address",
+				"name": "",
+				"type": "address"
+			}
+		],
+		"stateMutability": "view",
+		"type": "function"
+	},
+	{
+		"inputs": [],
+		"name": "USDC",
+		"outputs": [
+			{
+				"internalType": "address",
+				"name": "",
+				"type": "address"
+			}
+		],
+		"stateMutability": "view",
+		"type": "function"
+	}
+];
+    const CONTRACT_ADDRESS = "0x98FA2A393Bf5C297FE29E160B244b560a61d9976";
+
+const TOKENS = [
+  { symbol: "WBTC", address: "0x1bfd67037b42cf73acf2047067bd4f2c47d9bfd6", decimals: 8 },
+  { symbol: "WETH", address: "0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619", decimals: 18 },
+  { symbol: "SHIB", address: "0x6f8A06447ff6fcf75A5fCdb3f8c4BAb2da4fC0D0", decimals: 18 },
+  { symbol: "USDT", address: "0xc2132D05D31c914a87C6611C10748AEb04B58e8F", decimals: 6 },
+  { symbol: "USDC", address: "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174", decimals: 6 },
+  { symbol: "DAI",  address: "0x8f3Cf7ad23Cd3CaDbD9735AFf958023239c6A063", decimals: 18 },
+  { symbol: "AAVE", address: "0xD6DF932A45C0f255f85145f286eA0b292B21C90B", decimals: 18 },
+  { symbol: "LINK", address: "0x53e0bca35ec356bd5dddfebbd1fc0fd03fabad39", decimals: 18 }
+];
+
+const routers = {
+  QuickSwap: "0xa5E0829CaCEd8fFDD4De3c43696c57F7D7A678ff",
+  SushiSwap: "0x1b02da8cb0d097eb8d57a175b88c7d8b47997506",
+  Dfyn:      "0xA8b607Aa09B6A2641cF6F90f643E76d3f6e6Ff73",
+  ApeSwap:   "0xC0788A3aD43d79aa53B09c2EaCc313A787d1d607"
+};
+
+// Example of setting buy/sell routers
+const BUY_ROUTER  = routers.QuickSwap;
+const SELL_ROUTER = routers.SushiSwap;
+
+    const minProfitPct = 0.1; // example threshold
+
+    const contract = new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, provider);
+
+    // 🟢 Normalize decimals helper
+    async function normalizeDecimals(tokenAddress, rawAmount) {
+      const erc20 = new ethers.Contract(
+        tokenAddress,
+        ["function decimals() view returns (uint8)"],
+        provider
+      );
+      const decimals = await erc20.decimals();
+      return Number(ethers.utils.formatUnits(rawAmount, decimals));
+    }
+
+    // 🟢 callStatic verification helper
+    async function verifyWithCallStatic(buyRouter, sellRouter, token, amountIn) {
+      try {
+        await contract.callStatic.executeArbitrage(
+          buyRouter,
+          sellRouter,
+          token,
+          amountIn,
+          true,
+          "DODO" // adjust param as per your contract
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    async function scanAndArbitrage() {
+      const tableBody = document.querySelector("#arbTable tbody");
+      tableBody.innerHTML = "";
+
+      for (const tokenObj of TOKENS) {
+        const { symbol, address } = tokenObj;
+
+        try {
+          // Replace these with actual router "getAmountsOut" or "quote" calls
+          const amountIn = ethers.utils.parseUnits("1", 6); // example: 1 USDC
+          const buyOut = await contract.getAmountOut(BUY_ROUTER, address, amountIn);
+          const sellOut = await contract.getAmountOut(SELL_ROUTER, address, amountIn);
+
+          // 🟢 Normalize values
+          const buyAmountOutNorm = await normalizeDecimals(address, buyOut);
+          const sellAmountOutNorm = await normalizeDecimals(address, sellOut);
+          const amountInNorm = await normalizeDecimals(
+            "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174", // USDC address example
+            amountIn
+          );
+
+          const buyPrice = amountInNorm / buyAmountOutNorm;
+          const sellPrice = amountInNorm / sellAmountOutNorm;
+
+          const profit = sellPrice - buyPrice;
+          const profitPct = (profit / buyPrice) * 100;
+
+          // 🟢 callStatic verification
+          let status = "❌ Skip";
+          if (profitPct > minProfitPct) {
+            const verified = await verifyWithCallStatic(
+              BUY_ROUTER,
+              SELL_ROUTER,
+              address,
+              amountIn
+            );
+            status = verified ? "✅🚨 Verified" : "🚨 Arbitrage";
+          }
+
+          const row = document.createElement("tr");
+          row.innerHTML = `
+            <td>${symbol}</td>
+            <td>${buyPrice.toFixed(6)}</td>
+            <td>${sellPrice.toFixed(6)}</td>
+            <td class="${profitPct > 0 ? 'profit' : 'loss'}">${profitPct.toFixed(4)}%</td>
+            <td>${status}</td>
+            <td><button onclick="trade('${symbol}')">Trade</button></td>
+          `;
+          tableBody.appendChild(row);
+        } catch (err) {
+          console.error(`Error scanning ${symbol}:`, err);
+        }
+      }
+    }
+
+    function trade(symbol) {
+      console.log(`Trading ${symbol}...`);
+      // Implement your trade execution logic
+    }
+
+    // Auto-scan every 15s
+    scanAndArbitrage();
+    setInterval(scanAndArbitrage, 15000);
+  </script>
+</body>
+</html>
